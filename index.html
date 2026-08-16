@@ -289,8 +289,90 @@
   .review-item .ra.right{ color:var(--olive); }
   .actions{ display:flex; gap:12px; justify-content:center; margin-top:28px; flex-wrap:wrap; }
 
+  /* results viewer link + password modal */
+  .viewer-link{
+    display:block;
+    text-align:center;
+    margin-top:22px;
+    font-family:'Arial Narrow', Arial, sans-serif;
+    font-size:12px;
+    letter-spacing:.5px;
+    color:var(--text-dim);
+    text-decoration:underline;
+    cursor:pointer;
+    background:none;
+    border:none;
+    width:100%;
+    padding:6px;
+  }
+  .viewer-link:hover{ color:var(--olive); }
+
+  .modal-overlay{
+    position:fixed; inset:0;
+    background:rgba(0,0,0,0.55);
+    display:flex; align-items:center; justify-content:center;
+    z-index:100;
+    padding:20px;
+  }
+  .modal-box{
+    background:var(--paper);
+    border:1.5px solid var(--hairline);
+    max-width:360px;
+    width:100%;
+    padding:26px;
+  }
+  .modal-box h3{
+    font-family:'Arial Narrow', Arial, sans-serif;
+    font-weight:800;
+    text-transform:uppercase;
+    letter-spacing:1px;
+    font-size:14px;
+    margin:0 0 16px;
+    color:var(--ink);
+  }
+  .modal-box input[type="password"]{
+    width:100%;
+    padding:12px 14px;
+    font-family:Georgia, serif;
+    font-size:15px;
+    border:1.5px solid var(--hairline);
+    background:#fff;
+    color:var(--text);
+    margin-bottom:10px;
+  }
+  .modal-actions{ display:flex; gap:10px; margin-top:6px; }
+  .modal-actions button{ flex:1; }
+  .modal-actions .cancel-btn{ background:#a9a397; }
+  .modal-actions .cancel-btn:hover{ background:#8f897c; }
+  .modal-error{ font-size:12px; color:var(--redbrown); margin-bottom:10px; display:none; }
+  .modal-error.show{ display:block; }
+
+  /* results table view */
+  .results-view{ padding:30px 36px 40px; }
+  .results-table-wrap{ overflow-x:auto; margin-top:20px; }
+  table.results-table{ width:100%; border-collapse:collapse; font-size:13px; }
+  table.results-table th, table.results-table td{
+    padding:9px 10px;
+    border-bottom:1px solid var(--hairline);
+    text-align:left;
+    white-space:nowrap;
+  }
+  table.results-table th{
+    font-family:'Arial Narrow', Arial, sans-serif;
+    text-transform:uppercase;
+    letter-spacing:.5px;
+    font-size:11px;
+    color:var(--olive);
+    font-weight:700;
+    background:var(--paper-dim);
+  }
+  table.results-table td.pass{ color:var(--olive); font-weight:700; }
+  table.results-table td.fail{ color:var(--redbrown); font-weight:700; }
+  .results-empty{ text-align:center; color:var(--text-dim); font-size:13px; padding:30px 0; }
+  .results-loading{ text-align:center; color:var(--text-dim); font-size:13px; padding:30px 0; }
+
   @media (max-width:600px){
-    .letterhead, .body-area, .footer-row, .start-area, .result-area, .ballot, .scorebar{ padding-left:20px; padding-right:20px; }
+    .letterhead, .body-area, .footer-row, .start-area, .result-area, .ballot, .scorebar, .results-view{ padding-left:20px; padding-right:20px; }
     .qtext{ font-size:18px; }
     .letterhead h1{ font-size:16px; }
     .level-choice{ flex-direction:column; }
@@ -318,6 +400,11 @@ const QUIZ_DATA = JSON.parse(document.getElementById('quiz-data').textContent);
 const TEST_SIZE = 20;
 const POINTS_PER_Q = 5;
 const PASS_SCORE = 63;
+
+// --- Налаштування збору результатів ---
+const APPS_SCRIPT_URL = "https://script.google.com/macros/s/AKfycbwwFZiUDiPI31lumfJKR1jQrSTDQWAcMJO76YWjHNj7gf030XxnbHAa4upNzGy9GlPTUg/exec";
+const API_SECRET_KEY = "KLSR2026";       // технічний ключ для запитів до Apps Script
+const VIEWER_PASSWORD = "resultKLSR2026"; // пароль перегляду результатів (для викладача)
 
 const app = document.getElementById('app');
 const subline = document.getElementById('subline');
@@ -384,8 +471,11 @@ function renderStart(){
       <div class="field-error" id="formError">Будь ласка, заповніть усі поля та оберіть рівень курсу.</div>
 
       <button class="big-btn" id="btnStart">Розпочати тестування</button>
+      <button class="viewer-link" id="btnViewResults" type="button">Перегляд результатів (для викладача)</button>
     </div>
   `;
+
+  document.getElementById('btnViewResults').addEventListener('click', showPasswordModal);
 
   let selectedLevel = null;
   const cardBase = document.getElementById('cardBase');
@@ -532,11 +622,31 @@ function renderQuestion(){
   });
 }
 
+function submitResult(score, correctCount, passed){
+  if(!APPS_SCRIPT_URL || APPS_SCRIPT_URL.indexOf('XXXX') !== -1) return;
+  const payload = {
+    key: API_SECRET_KEY,
+    level: candidate.level,
+    rank: candidate.rank,
+    name: candidate.name,
+    unit: candidate.unit,
+    score: score,
+    correctCount: correctCount
+  };
+  fetch(APPS_SCRIPT_URL, {
+    method: 'POST',
+    headers: { 'Content-Type': 'text/plain;charset=utf-8' }, // уникає CORS preflight для Apps Script
+    body: JSON.stringify(payload)
+  }).catch(()=>{ /* мовчазно ігноруємо мережеві помилки — результат все одно показано кандидату */ });
+}
+
 function renderResults(){
   const correctCount = state.answers.filter(a=>a.correct).length;
   const score = correctCount * POINTS_PER_Q;
   const passed = score >= PASS_SCORE;
   const levelLabel = candidate.level === 'base' ? 'Базовий рівень' : 'Середній рівень';
+
+  submitResult(score, correctCount, passed);
 
   subline.textContent = 'Результати вхідного контролю';
 
@@ -580,6 +690,141 @@ function renderResults(){
 }
 
 renderStart();
+
+// ==========================================================================
+// ПЕРЕГЛЯД РЕЗУЛЬТАТІВ (для викладача)
+// ==========================================================================
+
+function showPasswordModal(){
+  const overlay = document.createElement('div');
+  overlay.className = 'modal-overlay';
+  overlay.innerHTML = `
+    <div class="modal-box">
+      <h3>Перегляд результатів</h3>
+      <div class="modal-error" id="pwError">Невірний пароль</div>
+      <input type="password" id="pwInput" placeholder="Пароль">
+      <div class="modal-actions">
+        <button class="cancel-btn" id="pwCancel">Скасувати</button>
+        <button id="pwSubmit">Увійти</button>
+      </div>
+    </div>
+  `;
+  document.body.appendChild(overlay);
+
+  const input = document.getElementById('pwInput');
+  input.focus();
+
+  function close(){ document.body.removeChild(overlay); }
+
+  document.getElementById('pwCancel').addEventListener('click', close);
+  overlay.addEventListener('click', (e)=>{ if(e.target === overlay) close(); });
+
+  function trySubmit(){
+    const val = input.value;
+    if(val === VIEWER_PASSWORD){
+      close();
+      renderResultsView();
+    } else {
+      document.getElementById('pwError').classList.add('show');
+      input.value = '';
+      input.focus();
+    }
+  }
+
+  document.getElementById('pwSubmit').addEventListener('click', trySubmit);
+  input.addEventListener('keydown', (e)=>{ if(e.key === 'Enter') trySubmit(); });
+}
+
+function renderResultsView(){
+  document.getElementById('mainTitle').textContent = 'Перегляд результатів тестування';
+  subline.textContent = 'Зведена таблиця — для викладача';
+  stampText.innerHTML = 'ВК<br>ЗВІТ';
+
+  app.innerHTML = `
+    <div class="results-view">
+      <button id="btnBackToStart">← Повернутися на головну</button>
+      <div class="results-loading" id="resultsStatus">Завантаження результатів...</div>
+      <div class="results-table-wrap" id="resultsTableWrap"></div>
+    </div>
+  `;
+
+  document.getElementById('btnBackToStart').addEventListener('click', ()=>{
+    document.getElementById('mainTitle').textContent = 'Курси лідерства базового та середнього рівнів';
+    renderStart();
+  });
+
+  fetchResults();
+}
+
+function fetchResults(){
+  const statusEl = document.getElementById('resultsStatus');
+  const wrapEl = document.getElementById('resultsTableWrap');
+
+  if(!APPS_SCRIPT_URL || APPS_SCRIPT_URL.indexOf('XXXX') !== -1){
+    statusEl.textContent = 'Адреса сервера результатів не налаштована.';
+    return;
+  }
+
+  const url = APPS_SCRIPT_URL + '?key=' + encodeURIComponent(API_SECRET_KEY);
+
+  fetch(url)
+    .then(r => r.json())
+    .then(data => {
+      if(data.status !== 'ok'){
+        statusEl.textContent = 'Помилка: ' + (data.message || 'не вдалося отримати дані');
+        return;
+      }
+      const rows = data.rows || [];
+      if(rows.length === 0){
+        statusEl.textContent = '';
+        wrapEl.innerHTML = '<div class="results-empty">Поки що немає жодного результату.</div>';
+        return;
+      }
+      statusEl.textContent = '';
+      const sorted = rows.slice().sort((a,b)=>{
+        const da = new Date(a['Дата і час']);
+        const db = new Date(b['Дата і час']);
+        return db - da;
+      });
+      let rowsHtml = sorted.map(r => {
+        const dt = new Date(r['Дата і час']);
+        const dtStr = isNaN(dt) ? r['Дата і час'] : dt.toLocaleString('uk-UA');
+        const isPass = r['Результат'] === 'Склав';
+        return `
+          <tr>
+            <td>${dtStr}</td>
+            <td>${r['Рівень'] ?? ''}</td>
+            <td>${r['Звання'] ?? ''}</td>
+            <td>${r['ПІБ'] ?? ''}</td>
+            <td>${r['Військова частина'] ?? ''}</td>
+            <td>${r['Бал'] ?? ''}</td>
+            <td>${r['Правильних відповідей'] ?? ''} / ${TEST_SIZE}</td>
+            <td class="${isPass ? 'pass' : 'fail'}">${r['Результат'] ?? ''}</td>
+          </tr>
+        `;
+      }).join('');
+      wrapEl.innerHTML = `
+        <table class="results-table">
+          <thead>
+            <tr>
+              <th>Дата і час</th>
+              <th>Рівень</th>
+              <th>Звання</th>
+              <th>ПІБ</th>
+              <th>В/ч</th>
+              <th>Бал</th>
+              <th>Правильних</th>
+              <th>Результат</th>
+            </tr>
+          </thead>
+          <tbody>${rowsHtml}</tbody>
+        </table>
+      `;
+    })
+    .catch(err => {
+      statusEl.textContent = "Не вдалося з'єднатися з сервером результатів.";
+    });
+}
 </script>
 </body>
 </html>
